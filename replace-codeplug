@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+
+import argparse
+import pathlib
+import ruyaml
+import shutil
+import subprocess
+import tempfile
+import time
+import usb
+
+
+def wait_for_radio():
+    while usb.core.find(idVendor=0x0483, idProduct=0xdf11) is None:
+        time.sleep(0.1)
+
+def wait_for_no_radio():
+    while usb.core.find(idVendor=0x0483, idProduct=0xdf11) is not None:
+        time.sleep(0.1)
+
+
+parser = argparse.ArgumentParser(
+    prog='replace-codeplug',
+    formatter_class=argparse.RawDescriptionHelpFormatter,
+    description="""\
+Replace the codeplugs in a bunch of radios with a new one, while
+preserving parts of their original codeplugs.
+
+The Radio ID (name and number) are preserved, everything else in the
+codeplug is replaced.""",
+)
+
+parser.add_argument(
+    'CODEPLUG',
+    type=pathlib.Path,
+    help="New codeplug to write, can be either .yaml or .rdt.",
+)
+
+args = parser.parse_args()
+
+if args.CODEPLUG.suffix == '.rdt':
+    print("converting rdt codeplug to yaml")
+    subprocess.run(['dmrconf', 'decode', '-m', '--radio', 'dm1701', args.CODEPLUG, "/tmp/codeplug.yaml"], check=True)
+    codeplug_yaml = '/tmp/codeplug.yaml'
+elif args.CODEPLUG.suffix == '.yaml':
+    codeplug_yaml = args.CODEPLUG
+else:
+    raise SystemExit(f"don't know what to do with codeplug {args.CODEPLUG}")
+
+yaml = ruyaml.YAML()
+yaml.indent(mapping=2, sequence=4, offset=2)
+
+with open(codeplug_yaml) as codeplug_yaml_stream:
+    codeplug = yaml.load(codeplug_yaml_stream)
+
+while True:
+    print(f"plug in a radio to update with '{args.CODEPLUG}'")
+    wait_for_radio()
+
+    with tempfile.TemporaryDirectory() as tmpdir_name:
+        print("reading original codeplug from radio")
+        subprocess.run(['dmrconf', 'read', f"{tmpdir_name}/orig.yaml"], check=True)
+
+        # Get the old radio ID from the radio's original codeplug
+        with open(f"{tmpdir_name}/orig.yaml") as orig_yaml_stream:
+            old_codeplug = yaml.load(orig_yaml_stream)
+        name = old_codeplug['radioIDs'][0]['dmr']['name']
+        number = old_codeplug['radioIDs'][0]['dmr']['number']
+        print(f"radio ID is {name} ({number})")
+
+        # Update the in-memory copy of the new codeplug with the radio's old ID
+        codeplug['radioIDs'][0]['dmr']['name'] = name
+        codeplug['radioIDs'][0]['dmr']['number'] = number
+
+        # Write the new codeplug
+        with open(f"{tmpdir_name}/new.yaml", 'w') as new_yaml_stream:
+            yaml.dump(codeplug, new_yaml_stream)
+
+        wait_for_radio()
+        print("writing codeplug to radio")
+        subprocess.run(['dmrconf', 'write', f"{tmpdir_name}/new.yaml"], check=True)
+
+    print("success!")
+
+    # Wait for the radio to reboot to accept the new codeplug
+    wait_for_no_radio()
+    wait_for_radio()
+
+    print("unplug the radio")
+    wait_for_no_radio()

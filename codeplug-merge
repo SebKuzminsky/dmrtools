@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+
+import argparse
+import pathlib
+import ruyaml
+
+
+parser = argparse.ArgumentParser(
+    prog='yaml-merge',
+    description='Modify the Codeplug YAML by overriding specific parts, e.g. Privacy Keys or Contact list.',
+)
+
+parser.add_argument(
+    'CODEPLUG_YAML',
+    help="The codeplug YAML file to modify.",
+)
+
+parser.add_argument(
+    'MODIFICATION_YAML',
+    nargs='+',
+    help="YAML files to override the Codeplug.",
+)
+
+args = parser.parse_args()
+
+
+yaml = ruyaml.YAML()
+yaml.indent(mapping=2, sequence=4, offset=2)
+
+
+with open(args.CODEPLUG_YAML) as codeplug_yaml_stream:
+    codeplug = yaml.load(codeplug_yaml_stream)
+print(f"baseline codeplug: '{args.CODEPLUG_YAML}'")
+
+for modification_yaml in args.MODIFICATION_YAML:
+    print(f"applying modifications in '{modification_yaml}'")
+    with open(modification_yaml) as modification_yaml_stream:
+        mods = yaml.load(modification_yaml_stream)
+    codeplug.update(mods)
+
+codeplug_yaml_file = pathlib.Path(args.CODEPLUG_YAML)
+new_codeplug_yaml = f"{codeplug_yaml_file.parent}/new-{codeplug_yaml_file.name}"
+
+print(f"writing '{new_codeplug_yaml}'")
+with open(new_codeplug_yaml, 'w') as new_codeplug_yaml:
+    yaml.dump(codeplug, stream=new_codeplug_yaml)

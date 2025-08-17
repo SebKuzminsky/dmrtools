@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+
+import argparse
+import ruyaml
+import subprocess
+import tempfile
+import time
+import usb
+
+
+def wait_for_radio():
+    while usb.core.find(idVendor=0x0483, idProduct=0xdf11) is None:
+        time.sleep(0.1)
+
+def wait_for_no_radio():
+    while usb.core.find(idVendor=0x0483, idProduct=0xdf11) is not None:
+        time.sleep(0.1)
+
+
+parser = argparse.ArgumentParser(
+    prog='set-radio-id',
+    description="Get or set the Radio ID of a radio, without changing any other part of the codeplug.",
+)
+
+parser.add_argument(
+    '--name',
+    help="Set Name of Radio ID.",
+)
+
+parser.add_argument(
+    '--number',
+    help="Set Number of Radio ID.",
+)
+
+args = parser.parse_args()
+
+
+yaml = ruyaml.YAML()
+yaml.indent(mapping=2, sequence=4, offset=2)
+
+
+with tempfile.TemporaryDirectory() as tmpdir_name:
+    print("reading original codeplug from radio")
+    wait_for_radio()
+    subprocess.run(['dmrconf', 'read', f"{tmpdir_name}/orig.yaml"], check=True)
+    wait_for_no_radio()
+
+    with open(f"{tmpdir_name}/orig.yaml") as orig_yaml_stream:
+        codeplug = yaml.load(orig_yaml_stream)
+    name = codeplug['radioIDs'][0]['dmr']['name']
+    number = codeplug['radioIDs'][0]['dmr']['number']
+    print(f"current Radio ID is {name} ({number})")
+
+    if args.name or args.number:
+        if args.name:
+            name = args.name
+        if args.number:
+            number = args.number
+
+        # Update the in-memory copy of the new codeplug with the radio's old ID
+        codeplug['radioIDs'][0]['dmr']['name'] = name
+        codeplug['radioIDs'][0]['dmr']['number'] = number
+
+        # Write the new codeplug
+        with open(f"{tmpdir_name}/new.yaml", 'w') as new_yaml_stream:
+            yaml.dump(codeplug, new_yaml_stream)
+
+        print(f"new Radio ID is {name} ({number})")
+
+        print("writing modified codeplug to radio")
+        wait_for_radio()
+        subprocess.run(['dmrconf', 'write', f"{tmpdir_name}/new.yaml"], check=True)
